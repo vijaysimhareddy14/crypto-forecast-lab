@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crypto forecast lab</title>
+<meta name="description" content="Live crypto prices with an LSTM or GRU trained in your browser, checked against a same-as-yesterday baseline.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0c0d10;--panel:#14161b;--line:#262932;--text:#eceae4;--muted:#9a9ca6;--accent:#ff7a59;--up:#4ade80;--down:#f87171;
+--display:"Bricolage Grotesque",system-ui,sans-serif;--serif:"Instrument Serif",Georgia,serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:var(--display);font-size:16px;line-height:1.55}
+.wrap{max-width:1000px;margin:0 auto;padding:0 18px 60px}
+em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--accent)}
+header{padding:44px 0 20px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:clamp(34px,6vw,64px);letter-spacing:-.025em;line-height:1.04;margin:12px 0;text-wrap:balance}
+header p{color:var(--muted);max-width:62ch}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:18px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.seg button{background:transparent;color:var(--muted);border:0;padding:9px 16px;font:inherit;font-size:14px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#1a0d08;font-weight:600}
+.go{background:var(--text);color:var(--bg);border:0;border-radius:999px;padding:10px 20px;font:inherit;font-weight:600;cursor:pointer}
+.go:disabled{opacity:.5;cursor:wait}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.status{font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:14px;min-height:18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:18px}
+.kpis div{background:var(--panel);padding:16px}
+.kpis b{display:block;font-size:26px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.kpis span{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+canvas{width:100%;height:380px;display:block;margin-top:14px}
+.legend{display:flex;flex-wrap:wrap;gap:16px;font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.verdict{margin-top:16px;font-size:17px}
+.how{color:var(--muted);font-size:14px;max-width:75ch}
+.how h2{color:var(--text);font-size:18px;margin-bottom:8px}
+.how ol{padding-left:20px;display:grid;gap:6px}
+.warn{margin-top:14px;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+footer{margin-top:26px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+footer a{color:var(--text)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">Crypto forecast lab · trains in your browser</div>
+  <h1>Can a small neural net beat <em>"same as yesterday"</em>?</h1>
+  <p>Pick a coin and a model. The page pulls live daily prices, trains an LSTM or GRU on your device, tests it on 14 days it never saw, and forecasts the next 7.</p>
+</header>
+
+<div class="panel">
+  <div class="ctl">
+    <div class="seg" id="coins" role="group" aria-label="Coin">
+      <button data-v="bitcoin" aria-pressed="true">Bitcoin</button><button data-v="ethereum" aria-pressed="false">Ethereum</button><button data-v="solana" aria-pressed="false">Solana</button>
+    </div>
+    <div class="seg" id="models" role="group" aria-label="Model">
+      <button data-v="lstm" aria-pressed="true">LSTM</button><button data-v="gru" aria-pressed="false">GRU</button>
+    </div>
+    <button class="go" id="go" type="button">Train and forecast</button>
+  </div>
+  <div class="status" id="status" aria-live="polite">Loading prices…</div>
+  <div class="kpis">
+    <div><b id="k-now">–</b><span>Latest price (USD)</span></div>
+    <div><b id="k-fc">–</b><span>Forecast in 7 days</span></div>
+    <div><b id="k-mae">–</b><span>Model error vs baseline (14-day test)</span></div>
+    <div><b id="k-dir">–</b><span>Up/down called right</span></div>
+  </div>
+  <div class="verdict" id="verdict"></div>
+  <canvas id="chart" aria-label="Price history, test predictions and 7-day forecast"></canvas>
+  <div class="legend">
+    <span><i style="background:#eceae4"></i>Actual price</span>
+    <span><i style="background:#ff7a59"></i>Model on 14-day test</span>
+    <span><i style="background:#4ade80"></i>7-day forecast</span>
+    <span><i style="background:rgba(74,222,128,.25)"></i>±1σ volatility band</span>
+  </div>
+  <div class="warn" id="src"></div>
+</div>
+
+<div class="panel how">
+  <h2>How it works</h2>
+  <ol>
+    <li>Daily closing prices come from the CoinGecko public API (Binance as backup). If both are unreachable, the page uses clearly labeled sample data.</li>
+    <li>Prices become log returns, scaled with the mean and spread of the training period only, so the test days never leak into training.</li>
+    <li>A small recurrent network (8 units, then one output) reads 14 days of returns and predicts the next one. It trains for 25 epochs with TensorFlow.js.</li>
+    <li>On the last 14 days, each prediction uses only data from before that day. Error is compared with the baseline that predicts tomorrow equals today.</li>
+    <li>The 7-day forecast feeds each prediction back in. The shaded band is one standard deviation of historical daily volatility, which is wide on purpose.</li>
+  </ol>
+  <div class="warn">Daily crypto prices are close to a random walk, so beating the baseline is hard. The page reports the result either way. This is a learning project, not financial advice.</div>
+</div>
+<footer>Built by Vijay Simha Reddy · <a href="https://github.com/vijaysimhareddy14" target="_blank" rel="noopener">GitHub</a> · <a href="https://vijaysimhareddy14.github.io" target="_blank" rel="noopener">Portfolio</a></footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="app.js"></script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var coin='bitcoin',type='lstm',data=null,result=null,busy=false;
+var fmt=function(n){return '$'+n.toLocaleString('en-US',{maximumFractionDigits:n<10?3:0})};
+
+function seg(id,cb){var el=$(id);el.addEventListener('click',function(e){var b=e.target.closest('button');if(!b||busy)return;
+  el.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});cb(b.getAttribute('data-v'))})}
+seg('coins',function(v){coin=v;load(true)});
+seg('models',function(v){type=v;if(data)train()});
+$('go').addEventListener('click',function(){if(data&&!busy)train()});
+
+function sample(){var p=[30000],s=11,rnd=function(){s=(s*16807)%2147483647;return s/2147483647};
+  for(var i=0;i<180;i++)p.push(p[i]*Math.exp(0.001+0.05*(rnd()-0.5)));
+  var t=Date.now();return {prices:p,times:p.map(function(_,i){return t-(180-i)*864e5}),source:'Sample data (live APIs were unreachable). Numbers below are not real prices.'}}
+
+async function fetchPrices(){
+  try{
+    var r=await fetch('https://api.coingecko.com/api/v3/coins/'+coin+'/market_chart?vs_currency=usd&days=180&interval=daily');
+    if(!r.ok)throw new Error('cg '+r.status);
+    var j=await r.json();
+    return {prices:j.prices.map(function(x){return x[1]}),times:j.prices.map(function(x){return x[0]}),source:'Live daily prices from CoinGecko.'};
+  }catch(e1){
+    try{
+      var sym={bitcoin:'BTCUSDT',ethereum:'ETHUSDT',solana:'SOLUSDT'}[coin];
+      var r2=await fetch('https://api.binance.com/api/v3/klines?symbol='+sym+'&interval=1d&limit=181');
+      if(!r2.ok)throw new Error('bn '+r2.status);
+      var k=await r2.json();
+      return {prices:k.map(function(x){return parseFloat(x[4])}),times:k.map(function(x){return x[0]}),source:'Live daily prices from Binance (CoinGecko was unavailable).'};
+    }catch(e2){return sample()}
+  }
+}
+
+async function load(autoTrain){
+  busy=true;$('go').disabled=true;$('status').textContent='Loading prices…';
+  data=await fetchPrices();result=null;
+  $('src').textContent=data.source;
+  $('k-now').textContent=fmt(data.prices[data.prices.length-1]);
+  ['k-fc','k-mae','k-dir'].forEach(function(i){$(i).textContent='–'});$('verdict').textContent='';
+  draw();busy=false;$('go').disabled=false;
+  if(autoTrain)train();else $('status').textContent='Prices loaded. Press Train and forecast.';
+}
+
+async function train(){
+  if(busy)return;busy=true;$('go').disabled=true;
+  try{await tf.setBackend('cpu')}catch(e){}
+  var EP=25;$('status').textContent='Training '+type.toUpperCase()+' … epoch 0/'+EP;
+  await new Promise(function(r){setTimeout(r,30)});
+  try{
+    result=await CF.run(tf,data.prices,type,EP,function(e,l){$('status').textContent='Training '+type.toUpperCase()+' … epoch '+e+'/'+EP+' · loss '+l.toFixed(3)});
+    show();$('status').textContent=type.toUpperCase()+' trained in your browser. Switch model or coin to compare.';
+  }catch(err){$('status').textContent='Training failed: '+err.message}
+  busy=false;$('go').disabled=false;
+}
+
+function show(){
+  var last=data.prices[data.prices.length-1],f=result.forecast[result.forecast.length-1];
+  var ch=(f.price/last-1)*100;
+  $('k-fc').innerHTML=fmt(f.price)+' <small style="font-size:14px;color:var('+(ch>=0?'--up':'--down')+')">'+(ch>=0?'+':'')+ch.toFixed(1)+'%</small>';
+  $('k-mae').textContent=fmt(result.maeModel)+' vs '+fmt(result.maeNaive);
+  $('k-dir').textContent=Math.round(result.direction*100)+'%';
+  var imp=(result.maeNaive-result.maeModel)/result.maeNaive*100,t;
+  if(imp>2)t='The '+type.toUpperCase()+' beat the "same as yesterday" baseline by '+imp.toFixed(0)+'% on the 14 test days.';
+  else if(imp<-2)t='The '+type.toUpperCase()+' did not beat "same as yesterday" here: its error was '+Math.abs(imp).toFixed(0)+'% higher. That is common for daily crypto prices, and the page shows it on purpose.';
+  else t='The '+type.toUpperCase()+' and "same as yesterday" scored about the same on the 14 test days.';
+  $('verdict').textContent=t;draw();
+}
+
+function draw(){
+  var cv=$('chart'),dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  cv.width=W*dpr;cv.height=H*dpr;var c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,W,H);
+  if(!data)return;
+  var N=data.prices.length,show=90,start=N-show,P=data.prices;
+  var fc=result?result.forecast:[],tot=show+fc.length;
+  var vals=P.slice(start);fc.forEach(function(f){vals.push(f.lo,f.hi)});
+  if(result)result.backtest.forEach(function(b){vals.push(b.pred)});
+  var mn=Math.min.apply(null,vals),mx=Math.max.apply(null,vals),pad=(mx-mn)*.08;mn-=pad;mx+=pad;
+  var L=58,R=12,T=10,B=26,pw=W-L-R,ph=H-T-B;
+  var X=function(i){return L+i/(tot-1)*pw},Y=function(v){return T+(1-(v-mn)/(mx-mn))*ph};
+  c.font='11px JetBrains Mono, monospace';c.fillStyle='#9a9ca6';c.strokeStyle='#262932';c.lineWidth=1;
+  for(var g=0;g<=4;g++){var v=mn+(mx-mn)*g/4,y=Y(v);c.beginPath();c.moveTo(L,y);c.lineTo(W-R,y);c.stroke();c.fillText(fmt(v),4,y+4)}
+  if(result){ // test region shading
+    var tx=X(show-HOLD_());c.fillStyle='rgba(255,255,255,.04)';c.fillRect(tx,T,X(show-1)-tx,ph);
+    c.fillStyle='#9a9ca6';c.fillText('test days',tx+4,T+12);
+  }
+  if(fc.length){ // band
+    c.beginPath();fc.forEach(function(f,i){var x=X(show-1+i+1);i?c.lineTo(x,Y(f.hi)):c.moveTo(x,Y(f.hi))});
+    for(var i=fc.length-1;i>=0;i--)c.lineTo(X(show+i),Y(fc[i].lo));c.closePath();c.fillStyle='rgba(74,222,128,.2)';c.fill();
+  }
+  c.beginPath();P.slice(start).forEach(function(v,i){i?c.lineTo(X(i),Y(v)):c.moveTo(X(i),Y(v))});c.strokeStyle='#eceae4';c.lineWidth=2;c.stroke();
+  if(result){c.beginPath();result.backtest.forEach(function(b,i){var x=X(b.idx-start);i?c.lineTo(x,Y(b.pred)):c.moveTo(x,Y(b.pred))});c.strokeStyle='#ff7a59';c.lineWidth=2;c.stroke()}
+  if(fc.length){c.beginPath();c.moveTo(X(show-1),Y(P[N-1]));fc.forEach(function(f,i){c.lineTo(X(show+i),Y(f.price))});
+    c.strokeStyle='#4ade80';c.lineWidth=2;c.setLineDash([6,5]);c.stroke();c.setLineDash([])}
+  c.fillStyle='#9a9ca6';c.fillText('90 days ago',L,H-6);c.fillText('today',X(show-1)-12,H-6);if(fc.length)c.fillText('+7d',W-R-22,H-6);
+}
+function HOLD_(){return CF.HOLD}
+window.addEventListener('resize',draw);
+load(true);
+})();
+</script>
+</body>
+</html>
