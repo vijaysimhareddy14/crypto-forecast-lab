@@ -1,6 +1,6 @@
 # Crypto forecast lab
 
-Live demo: add your Vercel link here.
+**Live demo:** https://crypto-forecast-lab.vercel.app/
 
 A small web app that pulls live daily crypto prices (CoinGecko, with Binance as backup), trains an **LSTM or GRU in the browser** with TensorFlow.js, and checks it honestly:
 
